@@ -1,0 +1,166 @@
+pipeline {
+    agent any
+    
+    parameters {
+        string(name: 'NAMESPACE', defaultValue: 'webfocus', description: 'Kubernetes namespace to deploy into,only applicable for step 7')
+		booleanParam(name: 'STEP1_DOWNLOAD_HELM', defaultValue: false, description: 'Download Helm Chart zip')
+        booleanParam(name: 'STEP2_UNZIP', defaultValue: false, description: 'Unzip Helm Chart')
+        booleanParam(name: 'STEP3_NAVIGATE', defaultValue: false, description: 'Navigate to /wfce-helm directory')
+        booleanParam(name: 'STEP4_UPDATE_CONFIG', defaultValue: false, description: 'Update Config Files')
+		booleanParam(name: 'STEP5_UPDATE_ULIMIT', defaultValue: false, description: 'NOTE:CHECK ONLY IF YOU DEPLOY ON RHEL9/Rocky9')
+        booleanParam(name: 'STEP6_DEPLOY_SHELL_SCRIPT', defaultValue: false, description: 'Deploy WFCE using ./install.sh')
+		booleanParam(name: 'STEP7_DEPLOY_INDIVIDUAL_COMMANDS', defaultValue: false, description: 'SKIP 4,5,6 to Deploy WFCE using individual commands')
+        booleanParam(name: 'STEP8_SMOKE_TEST', defaultValue: false, description: 'Verify Smoke Test with Helm command')
+        booleanParam(name: 'STEP9_DESTROY', defaultValue: false, description: 'Destroy WFCE using ./delete.sh')
+        booleanParam(name: 'STEP10_CLEANUP', defaultValue: false, description: 'Delete /wfce-helm and wfce-helm.zip')
+    }
+
+    stages {
+        stage('Step 1: Download Helm Chart') {
+            when { expression { return params.STEP1_DOWNLOAD_HELM } }
+            steps {
+                sh '''
+                    echo "Downloading Helm Chart zip..."
+                    curl -o wfce-helm.zip http://guedfocrkk8s101.dev.tibco.com:8080/jenkins/job/wfce-helm/lastSuccessfulBuild/artifact/webfocus-deployment/scripts/wfce-helm.zip
+                '''
+            }
+        }
+
+        stage('Step 2: Unzip Helm Chart') {
+            when { expression { return params.STEP2_UNZIP } }
+            steps {
+                sh '''
+                    echo "Unzipping Helm Chart..."
+                    unzip -o wfce-helm.zip
+                '''
+            }
+        }
+
+        stage('Step 3: Navigate to wfce-helm Directory') {
+            when { expression { return params.STEP3_NAVIGATE } }
+            steps {
+                dir('wfce-helm') {
+                    sh 'pwd'
+                }
+            }
+        }
+
+        stage('Step 4: Update Config Files') {
+            when { expression { return params.STEP4_UPDATE_CONFIG } }
+            steps {
+                dir('wfce-helm') {
+                    sh '''
+                        echo "Updating wfce-init-values.yaml..."
+                        sed -i 's/storageClass: ""/storageClass: "local-path"/g' wfce-init-values.yaml
+
+                        echo "Updating wfce-values.yaml for clm..."
+                        sed -i 's/WF_CUSTOMERID: "customerid"/WF_CUSTOMERID: "Xfocus-9999"/g' wfce-values.yaml
+
+                        echo "Updating wfce-values.yaml for edaserver..."
+                        sed -i 's/WF_CUSTOMERID: "customerid"/WF_CUSTOMERID: "Xfocus-9999"/g' wfce-values.yaml
+                    '''
+                }
+            }
+        }
+		
+		stage('Step 5: Update ULIMIT_NPROC (RHEL9/Rocky9)') {
+    when { expression { return params.STEP5_UPDATE_ULIMIT } }
+    steps {
+        dir('wfce-helm') {
+            sh '''
+                echo "Updating clm.ULIMIT_NPROC..."
+                sed -i 's/^  ULIMIT_NPROC: "" # set only if required/  ULIMIT_NPROC: 200000/' wfce-values.yaml
+
+                echo "Updating edaserver.ULIMIT_NPROC..."
+                sed -i 's/^  ULIMIT_NPROC: "" # set only if required/  ULIMIT_NPROC: 200000/' wfce-values.yaml
+            '''
+        }
+    }
+}
+
+
+        stage('Step 6: Deploy WFCE using Shell script') {
+            when { expression { return params.STEP6_DEPLOY_SHELL_SCRIPT } }
+            steps {
+                dir('wfce-helm') {
+                    sh '''
+                        echo "Deploying WFCE..."
+                        chmod +x install.sh
+                        ./install.sh
+                    '''
+                }
+            }
+        }
+		
+		stage('Step 7: Deploy Individual Helm Components') {
+            when { expression { return params.STEP7_DEPLOY_INDIVIDUAL_COMMANDS } }
+            steps {
+                script {
+                    echo "Skipping Step 4, 5, 6 and Deploying WFCE using individual helm commands..."
+					
+					dir('wfce-helm') {
+
+                    sh '''
+                        pwd
+						echo "Deploying Postgresql..."
+                        helm --namespace ${NAMESPACE} upgrade --install postgresql postgresql -f values-postgresql.yaml --wait --create-namespace
+
+                        echo "Deploying Solr..."
+                        helm --namespace ${NAMESPACE} upgrade --install solr solr -f values-solr.yaml --wait
+
+                        echo "Deploying wfce-init..."
+                        helm --namespace ${NAMESPACE} upgrade --install wfce-init wfce-init -f wfce-init-values.yaml --set edaetc.persistence.storageClass=local-path
+
+                        echo "Deploying wfce..."
+                        helm --namespace ${NAMESPACE} upgrade --install wfce wfce -f wfce-values.yaml \
+                          --set edaserver.WF_CUSTOMERID=Xfocus-9999 \
+                          --set clm.WF_CUSTOMERID=Xfocus-9999 \
+                          --set edaserver.ULIMIT_NPROC=200000 \
+                          --set clm.ULIMIT_NPROC=200000 \
+                          --wait
+
+                        echo "Running Smoke Test..."
+                        helm --namespace ${NAMESPACE} upgrade --install smoke-test smoke-test -f smoketest-values.yaml --wait
+                    '''
+					}
+                }
+            }
+        }
+
+        stage('Step 8: Verify Smoke Test') {
+            when { expression { return params.STEP8_SMOKE_TEST } }
+            steps {
+                dir('wfce-helm') {
+                    sh '''
+                        echo "Running Smoke Test..."
+                        helm --namespace webfocus upgrade --install smoke-test smoke-test -f smoketest-values.yaml --wait
+                    '''
+                }
+            }
+        }
+
+        stage('Step 9: Destroy WFCE') {
+            when { expression { return params.STEP9_DESTROY } }
+            steps {
+                dir('wfce-helm') {
+                    sh '''
+                        echo "Destroying WFCE..."
+                        chmod +x delete.sh
+                        ./delete.sh
+                    '''
+                }
+            }
+        }
+
+         stage('Step 10: Cleanup') {
+            when { expression { return params.STEP10_CLEANUP } }
+            steps {
+                sh '''
+                    echo "Cleaning up..."
+                    rm -rf $WORKSPACE/*
+                '''
+                // rm -rf wfce-helm wfce-helm.zip
+            }
+        }
+    }
+}

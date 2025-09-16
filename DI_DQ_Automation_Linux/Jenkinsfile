@@ -1,0 +1,356 @@
+pipeline {
+    agent { label 'RHEL' }
+
+    parameters {
+        booleanParam(name: 'RUN_DOWNLOAD_INSTALLER', defaultValue: false, description: 'Download Installer')
+        booleanParam(name: 'RUN_UNZIP_INSTALLER', defaultValue: false, description: 'Unzip Installer')
+        booleanParam(name: 'RUN_DELETE_ZIP', defaultValue: false, description: 'Delete Zip File')
+        booleanParam(name: 'UPDATE_ENV_VALUES', defaultValue: false, description: 'Update Env values for docker-compose deploy')
+        booleanParam(name: 'DEPLOY_USING_DOCKER_COMPOSE', defaultValue: false, description: 'Deployment using Docker-Compose')
+        booleanParam(name: 'UNDEPLOY_USING_DOCKER_COMPOSE', defaultValue: false, description: 'Undeploy using Docker-Compose')
+        booleanParam(name: 'CLEAR_IMAGES_VOLOUMES_USEDBY_DOCKER_COMPOSE', defaultValue: false, description: 'Delete images and volumes')
+		booleanParam(name: 'DEPLOY_USING_PODMAN_COMPOSE', defaultValue: false, description: 'Deployment using Podman-Compose')
+		booleanParam(name: 'UNDEPLOY_USING_PODMAN_COMPOSE', defaultValue: false, description: 'Undeploy using Docker-Compose')
+		booleanParam(name: 'CLEAR_IMAGES_VOLOUMES_USEDBY_PODMAN_COMPOSE', defaultValue: false, description: 'Delete images and volumes')
+        booleanParam(name: 'BUILD_IMAGES_USING_DOCKER', defaultValue: false, description: 'Build Docker Images using docker and Shell script')
+		booleanParam(name: 'BUILD_IMAGES_USING_PODMAN', defaultValue: false, description: 'Build Docker Images using podman Shell script')
+        booleanParam(name: 'BUILD_IMAGES_USING_DOCKER_COMPOSE', defaultValue: false, description: 'Build Docker Images using docker compose')
+		booleanParam(name: 'CREATE_IMAGE_TAR', defaultValue: false, description: 'Create Image tar')
+        booleanParam(name: 'RUN_DOCKER_PUSH', defaultValue: false, description: 'Docker Login and Push')
+        booleanParam(name: 'RUN_CREATE_NAMESPACE', defaultValue: false, description: 'Create Kubernetes Namespace')
+        booleanParam(name: 'RUN_DEPLOY_INGRESS', defaultValue: false, description: 'Deploy NGINX Ingress Controller')
+        booleanParam(name: 'RUN_GET_NODEPORT', defaultValue: false, description: 'Get Ingress Controller HTTPS NodePort')
+        booleanParam(name: 'RUN_CREATE_TLS', defaultValue: false, description: 'Create TLS Secret')
+        booleanParam(name: 'RUN_UPDATE_HELM_VALUES', defaultValue: false, description: 'Update Helm Values')
+        booleanParam(name: 'RUN_UPDATE_CLASSIFIER', defaultValue: false, description: 'Update DSML Classifier Deployment')
+        booleanParam(name: 'RUN_DEPLOY_HELM', defaultValue: false, description: 'Deploy Helm Chart')
+
+        booleanParam(name: 'RUN_UNINSTALL_IDQ', defaultValue: false, description: 'Uninstall IDQ Helm release')
+        booleanParam(name: 'RUN_DELETE_INGRESS', defaultValue: false, description: 'Undeploy NGINX Ingress Controller')
+        booleanParam(name: 'RUN_CLEAR_DOCKER_IMAGES', defaultValue: false, description: 'Clear all Docker Images')
+        booleanParam(name: 'RUN_DELETE_NAMESPACE', defaultValue: false, description: 'Delete Kubernetes Namespace')
+        booleanParam(name: 'RUN_DELETE_INSTALL_DIR', defaultValue: false, description: 'Delete IDQ Install Directory')
+    }
+
+    environment {
+        DOCKER_USERNAME = 'didq'
+        DOCKER_PASSWORD = credentials('dockerhub-credentials')
+        NAMESPACE = 'idi-ns'
+        IDQ_INSTALL_DIR = "$WORKSPACE"
+        
+    }
+
+    stages {
+        stage('Download Installer') {
+            when { expression { params.RUN_DOWNLOAD_INSTALLER } }
+            steps {
+                script {
+                    def url = 'http://na1devmnibld01.dev.tibco.com:8080/job/tdq-pipeline/job/master/lastSuccessfulBuild/api/json'
+                    def jsonResponse = httpRequest url: url
+                    def json = readJSON text: jsonResponse.content
+                    def artifactPath = json.artifacts.find {
+                        it.relativePath.contains('tdq-docker-install') && it.relativePath.endsWith('.zip')
+                    }?.relativePath
+
+                    if (!artifactPath) {
+                        error "Failed to find installer ZIP file in artifacts list."
+                    }
+
+                    def baseUrl = 'http://na1devmnibld01.dev.tibco.com:8080/job/tdq-pipeline/job/master/lastSuccessfulBuild/artifact/'
+                    def downloadUrl = "${baseUrl}${artifactPath}"
+                    def artifactName = artifactPath.split('/').last()
+
+                    echo "Downloading ${artifactName} from ${downloadUrl}"
+                    sh "wget -O ${artifactName} '${downloadUrl}'"
+                    env.INSTALLER_ZIP = artifactName
+                }
+            }
+        }
+
+        stage('Unzip Installer') {
+            when { expression { params.RUN_UNZIP_INSTALLER } }
+            steps {
+                sh "unzip -o '${env.INSTALLER_ZIP}' -d '${env.IDQ_INSTALL_DIR}'"
+            }
+        }
+
+        stage('Delete Zip File') {
+            when { expression { params.RUN_DELETE_ZIP } }
+            steps {
+			   script{
+			    echo "$IDQ_INSTALL_DIR"
+			    dir("$IDQ_INSTALL_DIR")
+				{
+                sh "rm -f '${env.INSTALLER_ZIP}'"
+				}
+				}
+            }
+        }
+
+        stage('Update License value') {
+            when { expression { params.UPDATE_ENV_VALUES } }
+            steps {
+                script {
+                    def envFile = "${env.IDQ_INSTALL_DIR}/install/idq/.env"
+                    def updatedContent = readFile(envFile)
+                        .replaceAll(/(?m)^IDI_LICENSE=.*/, 'IDI_LICENSE=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJleHAiOjMzMjY2NzM1OTksInN1YiI6ImFiYyIsImlhdCI6MTcxNzUxMTYyOH0.8ihDcxmNXHhTTOxRTVYt6rb4qvm3WykkSONMH_s1eVc')
+                        .replaceAll(/(?m)^HOSTDOMAIN=.*/, 'HOSTDOMAIN=guwdfocwfce02')
+                    writeFile file: envFile, text: updatedContent
+                }
+            }
+        }
+
+        stage('Docker Compose Deploy') {
+            when { expression { params.DEPLOY_USING_DOCKER_COMPOSE } }
+            steps {
+                sh """
+                cd ${env.IDQ_INSTALL_DIR}/install
+                docker compose -f idq/docker-compose.yaml build --no-cache
+                docker compose -f idq/docker-compose.yaml up -d
+                """
+            }
+        }
+
+        stage('Docker Compose Undeploy') {
+            when { expression { params.UNDEPLOY_USING_DOCKER_COMPOSE } }
+            steps {
+                sh "cd ${env.IDQ_INSTALL_DIR}/install && docker compose -f idq/docker-compose.yaml down"
+            }
+        }
+
+        stage('Clear Docker Volumes & Images') {
+            when { expression { params.CLEAR_IMAGES_VOLOUMES_USEDBY_DOCKER_COMPOSE } }
+            steps {
+                sh "docker system prune -a -f --volumes"
+            }
+        }
+		
+		stage('Podman Compose Deploy') {
+            when { expression { params.DEPLOY_USING_PODMAN_COMPOSE } }
+            steps {
+                sh """
+                cd ${env.IDQ_INSTALL_DIR}/install/idq
+                podman-compose -f docker-compose.yaml up -d
+                """
+            }
+        }
+		
+		stage('Podman Compose Undeploy') {
+            when { expression { params.UNDEPLOY_USING_PODMAN_COMPOSE } }
+            steps {
+                sh """
+                cd ${env.IDQ_INSTALL_DIR}/install/idq
+                podman-compose -f docker-compose.yaml down
+                """
+            }
+        }
+		
+		stage('Clear Podman Volumes & Images') {
+            when { expression { params.CLEAR_IMAGES_VOLOUMES_USEDBY_PODMAN_COMPOSE } }
+            steps {
+                sh "podman system prune -a -f --volumes"
+            }
+        }
+		
+		stage('Build Docker Images Using Docker') {
+            when { expression { params.BUILD_IMAGES_USING_DOCKER } }
+            steps {
+                sh "cd ${env.IDQ_INSTALL_DIR}/install/idq && chmod +x build-images.sh"
+				sh "cd ${env.IDQ_INSTALL_DIR}/install/idq && ./build-images.sh"
+            }
+        }
+		
+		stage('Build Docker Images Using Podman') {
+            when { expression { params.BUILD_IMAGES_USING_PODMAN } }
+            steps {
+                sh "cd ${env.IDQ_INSTALL_DIR}/install/idq && chmod +x build-images.sh"
+				sh "cd ${env.IDQ_INSTALL_DIR}/install/idq && export TOOL=podman && ./build-images.sh"
+            }
+        }
+		
+
+        stage('Build Docker Images using Docker Compose') {
+            when { expression { params.BUILD_IMAGES_USING_DOCKER_COMPOSE } }
+            steps {
+                sh "cd ${env.IDQ_INSTALL_DIR}/install/idq && docker compose -f docker-compose-kubernetes.yaml build"
+            }
+        }
+		
+		
+		stage('Create Docker Image TARs') {
+            when { expression { params.CREATE_IMAGE_TAR } }
+             steps {
+                script {
+                    def tarFile = "${env.WORKSPACE}/IBI_DICE_Images.tar"
+
+                    // Get list of all built image names (like dq-*) with tags
+                    def imageList = sh(
+                        script: "docker images --format '{{.Repository}}:{{.Tag}}' | grep -E '^dq-'",
+                        returnStdout: true
+                    ).trim().split("\n")
+
+                    if (imageList.size() == 0 || imageList[0].trim() == "") {
+                        error "No dq-* images found to export."
+                    }
+
+                    // Create a temp file listing all image names
+                    def imageListFile = "${env.WORKSPACE}/image-list.txt"
+                    writeFile file: imageListFile, text: imageList.join('\n')
+
+                    // Export all images into a single tar
+                    sh """
+                        docker save -o ${tarFile} \$(cat ${imageListFile})
+                        echo "Docker images saved into ${tarFile}"
+                    """
+                }
+            }
+        }
+
+
+        stage('Docker Push') {
+            when { expression { params.RUN_DOCKER_PUSH } }
+            steps {
+                withCredentials([usernamePassword(credentialsId: 'dockerhub-credentials', usernameVariable: 'DOCKER_USERNAME', passwordVariable: 'DOCKER_PASSWORD')]) {
+                    sh '''
+                    docker login -u $DOCKER_USERNAME -p $DOCKER_PASSWORD
+                    for image in $(docker images --format "{{.Repository}}" | grep -E "^dq-"); do
+                        docker tag $image $DOCKER_USERNAME/$image:latest
+                        docker push $DOCKER_USERNAME/$image:latest
+                    done
+                    '''
+                }
+            }
+        }
+
+        stage('Create Namespace') {
+            when { expression { params.RUN_CREATE_NAMESPACE } }
+            steps {
+                sh "kubectl create namespace ${NAMESPACE}|| true"
+            }
+        }
+
+        stage('Deploy Ingress Controller') {
+            when { expression { params.RUN_DEPLOY_INGRESS } }
+            steps {
+                sh """
+                kubectl apply -f https://raw.githubusercontent.com/kubernetes/ingress-nginx/controller-v1.3.1/deploy/static/provider/baremetal/deploy.yaml 
+                sleep 10
+                kubectl wait --namespace ingress-nginx --for=condition=Ready pod -l app.kubernetes.io/component=controller --timeout=180s 
+                """
+            }
+        }
+
+        stage('Get NodePort') {
+            when { expression { params.RUN_GET_NODEPORT } }
+            steps {
+                script {
+                    def nodePort = sh(
+                        script: "kubectl -n ingress-nginx get svc ingress-nginx-controller -o=jsonpath='{.spec.ports[?(@.name==\"https\")].nodePort}'",
+                        returnStdout: true
+                    ).trim()
+                    echo "Ingress HTTPS NodePort: ${nodePort}"
+                    env.INGRESS_HTTPS_NODEPORT = nodePort
+                }
+            }
+        }
+
+        stage('Create TLS Secret') {
+            when { expression { params.RUN_CREATE_TLS } }
+            steps {
+                sh """
+                openssl req -x509 -nodes -days 365 -newkey rsa:2048 -keyout dq.key -out dq.cert -subj "/CN=10.10.11.12/O=customer.org"
+                kubectl create secret tls dq-tls-secret --key dq.key --cert dq.cert -n ${NAMESPACE}
+                rm -f dq.key dq.cert
+                """
+            }
+        }
+
+        stage('Update Helm Values') {
+    when { expression { params.RUN_UPDATE_HELM_VALUES } }
+    steps {
+        script {
+            def valuesFile = "${env.IDQ_INSTALL_DIR}/install/idq/dq-k8s/helm/dq/values.yaml"
+            def cleanNodePort = env.INGRESS_HTTPS_NODEPORT.find(/\d+/)
+			
+
+            def updatedContent = readFile(valuesFile)
+                .replaceAll('dq_cluster_domain: .*', 'dq_cluster_domain: 10.250.56.24.nip.io')
+                .replaceAll('ACCEPT_EUA: ".*?"', 'ACCEPT_EUA: "Y"')
+                .replaceAll('dq_ingress_controller_https_nodeport: .*', "dq_ingress_controller_https_nodeport: ${cleanNodePort}")
+                .replaceAll('registry: .*?/', "registry: ${DOCKER_USERNAME}/")
+                .replaceAll('storage_class_name: .*', 'storage_class_name: local-path')
+                .replaceAll('access_mode: .*', 'access_mode: ReadWriteOnce')
+                .replaceAll('enabled: true', 'enabled: false')
+                .replaceAll('idiLicense: ".*?"', 'idiLicense: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJleHAiOjMzMjY2NzM1OTksInN1YiI6ImFiYyIsImlhdCI6MTcxNzUxMTYyOH0.8ihDcxmNXHhTTOxRTVYt6rb4qvm3WykkSONMH_s1eVc"')
+                .replaceAll('minReplicas: .*', 'minReplicas: 1')
+
+            writeFile file: valuesFile, text: updatedContent
+        }
+    }
+}
+
+
+       stage('Update DSML Classifier Deployment') {
+    when { expression { params.RUN_UPDATE_CLASSIFIER } }
+    steps {
+        script {
+            def deploymentFile = "${env.IDQ_INSTALL_DIR}/install/idq/dq-k8s/helm/dq/templates/deployment-dq-dsml-classifier.yaml"
+            def updatedContent = readFile(deploymentFile)
+                .replaceAll('image: \\{\\{ \\.Values\\.image\\.registry \\}\\}ibi2020/webfocus:metadata-9\\.2-1\\.0\\.3',
+                            'image: {{ .Values.image.registry }}ibi2020-webfocus:metadata-9.2-1.0.3')
+
+            writeFile file: deploymentFile, text: updatedContent
+        }
+    }
+}
+
+
+        stage('Deploy Helm Chart') {
+            when { expression { params.RUN_DEPLOY_HELM } }
+            steps {
+                sh """
+                cd ${env.IDQ_INSTALL_DIR}/install/idq/dq-k8s/helm/
+                helm upgrade --install --create-namespace -n idi-ns idq ./dq
+                """
+            }
+        }
+
+        stage('Uninstall Helm Release') {
+            when { expression { params.RUN_UNINSTALL_IDQ } }
+            steps {
+                sh "helm uninstall idq -n ${NAMESPACE}"
+            }
+        }
+
+        stage('Delete Ingress Controller') {
+            when { expression { params.RUN_DELETE_INGRESS } }
+            steps {
+                sh "kubectl delete -f https://raw.githubusercontent.com/kubernetes/ingress-nginx/controller-v1.3.1/deploy/static/provider/baremetal/deploy.yaml"
+            }
+        }
+
+        stage('Clear All Docker Images') {
+    when { expression { params.RUN_CLEAR_DOCKER_IMAGES } }
+    steps {
+        timeout(time: 1, unit: 'MINUTES') {   // abort after 1 minutes
+            sh "docker system prune -f -a"
+        }
+    }
+}
+
+
+        stage('Delete Namespace') {
+            when { expression { params.RUN_DELETE_NAMESPACE } }
+            steps {
+                sh "kubectl delete namespace ${NAMESPACE} || true"
+            }
+        }
+
+        stage('Delete Install Directory') {
+            when { expression { params.RUN_DELETE_INSTALL_DIR } }
+            steps {
+                sh "rm -rf ${env.IDQ_INSTALL_DIR}"
+            }
+        }
+    }
+}

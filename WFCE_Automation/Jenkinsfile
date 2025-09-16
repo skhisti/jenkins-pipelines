@@ -1,0 +1,1349 @@
+#!groovy
+
+properties([
+    parameters([
+      choice (choices: [ 'dev', 'cloud'], name: 'WFCE_ENV'),
+	  choice(choices: ['9.3', '9.2', '10.0'], name: 'WF_Version'),
+      choice (choices: ['9.3.6','9.3.5','1.3.4','1.3.3','1.2.5','1.3.2','1.3.1','1.2.4','1.3.0','1.2.3','1.2.2','1.0.0','1.0.1','1.1.1','1.2.0','1.2.1','1.1.2','1.0.4','1.0.5'], name: 'WFCE_Version'),
+	  choice (choices: ['V13-GA','V11-GA','V16-GA','V100.1-GA','V100-GA','V1','V2','V3','V4','V5','V6','V7','V8','V9','V10','V11','V12','V13','V14','V15','V16','V17','V18','V19','V20','V21','V22','V23','V13-GA','V23-GA'], name: 'WFCE_Build'),
+	  booleanParam (defaultValue: false, description: 'Deploy DSML', name: 'Deploy_DSML'),
+	  choice (choices: ['1.0.4','1.0.5','1.0.0','1.0.1','1.0.2','1.0.3'], name: 'DSML_Version'),
+	  booleanParam (defaultValue: false, description: 'this is used to check all DSML services are running by hitting urls using curl', name: 'Check_DSML_Services'),
+	  string(defaultValue: 'guwdasgpratik02',description: 'Hostname where you are deploying DSML, this is used to check all services are running by hitting urls using curl ', name: 'HostName_DSML'),
+      choice (choices: ['V13','V5.1-GA','V11-HF-001','V11-HF-001','V1','V2','V3','V4','V5','V6','V7','V8','V9','V10','V11','V12','V10-GA'], name: 'DSML_Build'),
+	  booleanParam (defaultValue: false, description: 'Use to uninstall DSML', name: 'Uninstall_DSML'),
+	  booleanParam (defaultValue: false, description: 'Download WFCE installer from reldist tar and untar it', name: 'Download_WFCE_Installer'),
+	  booleanParam (defaultValue: false, description: 'Build WFCE images', name: 'Build_WFCE_Images'),
+	  booleanParam (defaultValue: false, description: 'Download And Load ShippedImages', name: 'DownloadAndLoad_ShippedImages'),	
+	  booleanParam (defaultValue: true, description: 'From WFCE 130 release we need to accept EUA to continue the deployment else it will fail', name: 'Acept_EUA'),
+	  booleanParam (defaultValue: true, description: 'From WFCE 130 release we need to set WF_CUSTOMERID to continue the deployment else it will fail', name: 'WF_CUSTOMERID'),
+	  booleanParam (defaultValue: false, description: 'Use this when your K8s version is 1.25 and above', name: 'SaveImages_UsingContainerD'),
+      booleanParam (defaultValue: false, description: 'Run webfocus tool commands like check,describe,run,top with its flgas and compare the output', name: 'Run_WFCE_Tool_Commands'),	  
+	  booleanParam (defaultValue: false, description: 'It will deploy both Infra and WFCE using helmfile sync', name: 'Deploy_Using_HelmFile'),	  
+      booleanParam (defaultValue: false, name: 'Destroy_Using_HelmFile'),
+	  booleanParam (defaultValue: false, description: 'It will deploy both Infra and WFCE using webfocus tool', name: 'Deploy_Using_WFCE_Tool'),
+	  booleanParam (defaultValue: false, name: 'Deploy_OnlyInfra_Using_WFCE_Tool'),
+	  booleanParam (defaultValue: false, name: 'Deploy_OnlyWebfocus_Using_WFCE_Tool'),
+	  booleanParam (defaultValue: false, description: 'It will destroy both Infra and WFCE using webfocus tool', name: 'Destroy_Using_WFCE_Tool'),
+	  booleanParam (defaultValue: false, name: 'Destroy_OnlyInfra_Using_WFCE_Tool'),
+	  booleanParam (defaultValue: false, name: 'Destroy_OnlyWebfocus_Using_WFCE_Tool'),
+	  booleanParam (defaultValue: false, description: 'Delete images, clear catche and delete workspace', name: 'DeleteImagesAndCleanWorkspace'),
+      booleanParam (defaultValue: false, description: 'It will run webfocus UI and create,edit,delete visualization also check WFCE version', name: 'Run_UI_Automation'),	  
+	  string(defaultValue: '/home/svcactivemxsg/wfce_tool_output/', name: 'WFCE_Output'),
+	  string(defaultValue: 'http://na2devasgram02.dev.tibco.com:8080/jenkins/job/wfce.docker.compose/lastSuccessfulBuild/artifact/webfocus-deployment/wfce-docker-compose.tar', name: 'Docker_Compose_Tar'),
+	  booleanParam (defaultValue: false, description: 'This is use to Download, extract docekr compose tar and Build WFCE images using Docker Compose', name: 'DownloadTar_BuildImages_Using_DockerCompose'),
+	  booleanParam (defaultValue: false, description: 'This is use to deploy WFCE using Docker Compose', name: 'Deploy_Using_DockerCompose'),
+	  booleanParam (defaultValue: false, description: 'This is use to destroy WFCE using Docker Compose', name: 'Destroy_Using_DockerCompose'),	  
+	  booleanParam (defaultValue: false, description: 'This is use to health check using Docker Compose', name: 'SmokeTest_Using_DockerCompose')
+	  
+	  
+	  
+	  
+    ])
+])
+
+def extractFolder
+
+pipeline
+ {
+    agent { label "RHEL" }
+	environment {
+        SUDO_PASSWORD = credentials('sudo_password') 
+    }
+	
+	
+	    
+    stages
+    {
+	   
+	   stage('Download WFCE Installer') {
+            when {
+                expression { params.Download_WFCE_Installer }
+            }
+            steps {
+                script {
+                    def versionFileMap = [
+                        '1.1.1': 'IBI_wfce_1.1.1.tar',
+                        '1.2.0': 'TIB_wfce_1.2.0.tar',
+                        '1.0.1': 'IBI_wfce_1.0.1.tar',
+                        '1.0.5': 'IBI_wfce_1.0.5.tar',
+                        '1.0.0': 'IBI_wfce_1.0.0.tar',
+                        '1.2.2': 'IBI_wfce_1.2.2.tar',
+                        '1.1.2': 'IBI_wfce_1.1.2.tar',
+                        '1.2.4': 'IBI_wfce_1.2.4.tar',
+                        '1.3.1': 'IBI_wfce_1.3.1.tar',
+                        '1.3.0': 'IBI_wfce_1.3.0.tar',
+                        '1.2.3': 'IBI_wfce_1.2.3.tar',
+                        '1.3.2': 'IBI_wfce_1.3.2.tar',
+						'1.3.3': 'IBI_wfce_1.3.3.tar',
+                        '1.3.4': 'IBI_wfce_1.3.4.tar',						
+                        '1.2.5': 'IBI_wfce_1.2.5.tar',
+                        '1.0.4': 'TIB_wfce_1.0.4.tar',
+						'9.3.6': 'IBI_wfce_9.3.6.tar', 
+                        '1.2.1': 'IBI_wfce_1.2.1.tar'
+                    ]
+                    def fileToDownload = versionFileMap[params.WFCE_Version] ?: 'IBI_wfce_1.2.1.tar'
+                    sh "wget -q http://reldist.tibco.com/package/wfce/${params.WFCE_Version}/${params.WFCE_Build}/${fileToDownload}"
+                }
+            }
+        }
+		
+		
+	
+		
+         stage('Untar Installer') {
+            when {
+                expression { params.Download_WFCE_Installer }
+            }
+            steps {
+                script {
+                    def versionExtractMap = [
+                        '1.1.1': 'IBI_wfce_1.1.1',
+                        '1.2.0': 'TIB_wfce_1.2.0',
+                        '1.0.1': 'IBI_wfce_1.0.1',
+                        '1.0.5': 'IBI_wfce_1.0.5',
+                        '1.0.0': 'IBI_wfce_1.0.0',
+                        '1.2.2': 'IBI_wfce_1.2.2',
+                        '1.1.2': 'IBI_wfce_1.1.2',
+                        '1.2.4': 'IBI_wfce_1.2.4',
+                        '1.3.1': 'IBI_wfce_1.3.1',
+                        '1.3.0': 'IBI_wfce_1.3.0',
+                        '1.2.3': 'IBI_wfce_1.2.3',
+                        '1.3.2': 'IBI_wfce_1.3.2',
+						'1.3.3': 'IBI_wfce_1.3.3',
+						'1.3.4': 'IBI_wfce_1.3.4',
+                        '1.2.5': 'IBI_wfce_1.2.5',
+                        '1.0.4': 'TIB_wfce_1.0.4',
+						'9.3.6': 'IBI_wfce_9.3.6',
+                        '1.2.1': 'IBI_wfce_1.2.1'
+                    ]
+                    extractFolder = versionExtractMap[params.WFCE_Version] ?: 'IBI_wfce_1.2.1'
+                    sh "tar -xf ${extractFolder}.tar"
+					sh "mv ${extractFolder} IBI_WFCE"
+                }
+            }
+        }
+		
+		
+		stage ('DownloadAndLoad_ShippedImages' ){
+		  
+            when {
+              allOf {
+                expression {
+                  return (params.DownloadAndLoad_ShippedImages)
+                }
+              }
+            }
+            steps{
+                script{
+                    dir("$WORKSPACE/IBI_WFCE")
+					  {
+					  
+					   sh '''
+					   
+					wget http://reldist.tibco.com/package/wfce/$WFCE_Version/$WFCE_Build/IBI_wfce_images_$WFCE_Version.tar
+					docker load -i IBI_wfce_images_$WFCE_Version.tar
+					docker images
+					 
+					 '''    
+					  
+					      
+					  }
+                } 
+            }
+        }
+				
+		
+		
+		stage('WFCE_Check') 
+			   {
+			    when {
+              allOf {
+                expression {
+                  return (params.Run_WFCE_Tool_Commands)
+                }
+              }
+            }
+            
+            steps 
+			{  
+                     
+					 catchError(buildResult: 'SUCCESS', stageResult: 'FAILURE') { 
+					 script{			
+                     sh '#!/bin/bash'                    
+                                         
+                     echo " ******************************** Navigating to /scripts directory ******************* "
+					
+                     
+                     dir("$WORKSPACE/IBI_WFCE/scripts")
+                     {
+                       sh "pwd"
+                       
+                     echo " ********************************* Executing webfocusce check command and copying o/p to /wfce_tool_output/ folder********* "
+                    
+                     sh './webfocusce check > $WFCE_Output/wfce_check_actual'				 
+					 
+                    
+                     }
+					 
+					 }
+                                                                             }
+                     
+              }       
+         }
+		 
+		 
+		 stage('WFCE_help') 
+	   {
+	       when {
+              allOf {
+                expression {
+                  return (params.Run_WFCE_Tool_Commands)
+                }
+              }
+            }
+            
+            steps 
+			{      			
+                     
+					 catchError(buildResult: 'SUCCESS', stageResult: 'FAILURE') { 
+					 sh '#!/bin/bash'                    
+                                         
+                     echo " ******************************** Navigating to /scripts directory ******************* "
+                     
+                      dir("$WORKSPACE/IBI_WFCE/scripts")
+                     {
+                       sh "pwd"
+                       
+                       echo " ********************************* Executing webfocusce help command and copying o/p to /wfce_tool_output/ folder********* "
+                    
+                       sh './webfocusce help > $WFCE_Output/wfce_help_actual'			 
+					 
+                    
+                     }
+
+                                                                                 }      
+              }       
+         }
+		 
+		 
+		 stage('WFCE_check_build') 
+	   {
+             when {
+              allOf {
+                expression {
+                  return (params.Run_WFCE_Tool_Commands)
+                }
+              }
+            }
+            steps 
+			{      			
+                     
+					 catchError(buildResult: 'SUCCESS', stageResult: 'FAILURE') { 
+					 sh '#!/bin/bash'                    
+                                         
+                     echo " ******************************** Navigating to /scripts directory ******************* "
+                     
+                      dir("$WORKSPACE/IBI_WFCE/scripts")
+                     {
+                       sh "pwd"
+                       
+                       echo " ********************************* Executing webfocusce check build command and copying o/p to /wfce_tool_output/ folder********* "
+                    
+                       sh './webfocusce check build > $WFCE_Output/wfce_check_build_actual'			 
+					 
+                    
+                     }
+
+                                                                                  }    
+              }       
+         }
+		 
+		 
+		 
+		 
+		 stage ('Build_WFCE_Images' ){
+            when {
+              allOf {
+                expression {
+                   return (params.Build_WFCE_Images)
+                }
+              }
+            }
+            steps{
+                script {
+                    dir("$WORKSPACE/IBI_WFCE/scripts") { // Use the global variable extractFolder
+                        sh './build-images.sh'
+                    }
+                }
+            }
+        }
+        
+		
+		 stage ('Save_WFCE_Images' ){
+            when {
+              allOf {
+                expression {
+                   return (params.SaveImages_UsingContainerD)
+                }
+              }
+            }
+            steps{
+                script{
+                    
+                    withEnv(["SUDO_PASSWORD=${SUDO_PASSWORD}"]) {
+                    sh """
+                        
+                        echo "${SUDO_PASSWORD}" | sudo -S sh -c 'docker save ibi2020/webfocus:wfc-${params.WFCE_Version} | ctr -n k8s.io images import -'
+                        echo "${SUDO_PASSWORD}" | sudo -S sh -c 'docker save ibi2020/webfocus:cm-${params.WFCE_Version} | ctr -n k8s.io images import -'
+                        echo "${SUDO_PASSWORD}" | sudo -S sh -c 'docker save ibi2020/webfocus:wfs-etc-${params.WFCE_Version} | ctr -n k8s.io images import -'
+                        echo "${SUDO_PASSWORD}" | sudo -S sh -c 'docker save ibi2020/webfocus:wfs-${params.WFCE_Version} | ctr -n k8s.io images import -'
+                    """
+                    }
+                } 
+            }
+        }
+		
+		
+		
+		
+		
+		
+		stage('WFCE_check_deploy') 
+	   {
+	       when {
+              allOf {
+                expression {
+                  return (params.Run_WFCE_Tool_Commands)
+                }
+              }
+            }
+	      
+            
+            steps 
+			{      			
+                      
+                       catchError(buildResult: 'SUCCESS', stageResult: 'FAILURE') { 
+					 
+					   dir("$WORKSPACE/IBI_WFCE/scripts")
+					  {
+					  
+					   sh '''
+					   
+					. $WORKSPACE/IBI_WFCE/scripts/helmfile/export-defaults.sh 
+					./webfocusce check deploy -e $WFCE_ENV > $WFCE_Output/wfce_check_deploy_actual
+					 
+					 '''    
+					  
+					      
+					  }
+					  }
+					 
+					
+					  
+                      
+                     
+              }       
+         }
+		 
+		 
+		 
+		 
+		 
+		 stage('WFCE_describe_before_deploy') 
+	   {
+	        when {
+              allOf {
+                expression {
+                  return (params.Run_WFCE_Tool_Commands)
+                }
+              }
+            }
+            
+            steps 
+			{      			
+                     sh '#!/bin/bash'                    
+                                         
+                     echo " ******************************** Navigating to /scripts directory ******************* "
+                     
+                     
+					 
+					 
+					 catchError(buildResult: 'SUCCESS', stageResult: 'FAILURE') { 
+					 
+					  dir("$WORKSPACE/IBI_WFCE/scripts")
+					  {
+					  
+					   sh '''
+					   
+					. $WORKSPACE/IBI_WFCE/scripts/helmfile/export-defaults.sh 
+					./webfocusce describe > $WFCE_Output/wfce_describe_before_deploy_actual
+					 
+					 '''    
+					  
+					      
+					  }
+					  }
+			
+                     
+              }       
+         }
+		 
+		 
+		 
+		 stage ('WFCE_Deployment_UsingWFCE_Tool' ){
+		  
+            when {
+              allOf {
+                expression {
+                  return (params.Deploy_Using_WFCE_Tool)
+                }
+              }
+            }
+            steps{
+                script{
+                    dir("$WORKSPACE/IBI_WFCE/scripts")
+					  {
+					  
+					   sh '''
+					   
+					. $WORKSPACE/IBI_WFCE/scripts/helmfile/export-defaults.sh 
+					./webfocusce run sync -e dev --ignore-healthcheck-errors
+					 
+					 '''    
+					  
+					      
+					  }
+                } 
+            }
+        }
+		
+		
+		
+		stage ('Deploy_OnlyInfra_Using_WFCE_Tool' ){
+		  
+            when {
+              allOf {
+                expression {
+                  return (params.Deploy_OnlyInfra_Using_WFCE_Tool)
+                }
+              }
+            }
+            steps{
+                script{
+                    dir("$WORKSPACE/IBI_WFCE/scripts")
+					  {
+					  
+					   sh '''
+					   
+					. $WORKSPACE/IBI_WFCE/scripts/helmfile/export-defaults.sh 
+					./webfocusce run sync --only-run infra  --ignore-healthcheck-errors
+					
+					 
+					 '''    
+					  
+					      
+					  }
+                } 
+            }
+        }
+		
+		
+		
+		
+		
+		
+		
+		
+		stage ('Deploy_OnlyWebfocus_Using_WFCE_Tool' ){
+		  
+            when {
+              allOf {
+                expression {
+                  return (params.Deploy_OnlyWebfocus_Using_WFCE_Tool)
+                }
+              }
+            }
+            steps{
+                script{
+                    dir("$WORKSPACE/IBI_WFCE/scripts")
+					  {
+					  
+					   sh '''
+					   
+					. $WORKSPACE/IBI_WFCE/scripts/helmfile/export-defaults.sh 
+					 if $Acept_EUA && $WF_CUSTOMERID;
+					 then
+					 ./webfocusce run sync -e dev --state-values-set global.ACCEPT_EUA=Y,global.WF_CUSTOMERID=Xfocus-9999,edaserver.ULIMIT_NPROC=200000,clm.ULIMIT_NPROC=200000 --only-run webfocus  --ignore-healthcheck-errors 
+					 else
+					./webfocusce run sync -e dev --only-run webfocus  --ignore-healthcheck-errors
+					 fi 
+					 
+					 '''    
+					  
+					      
+					  }
+                } 
+            }
+        }
+	
+		
+		stage ('Destroy_OnlyWebfocus_Using_WFCE_Tool' ){
+		  
+            when {
+              allOf {
+                expression {
+                  return (params.Destroy_OnlyWebfocus_Using_WFCE_Tool)
+                }
+              }
+            }
+            steps{
+                script{
+                    dir("$WORKSPACE/IBI_WFCE/scripts")
+					  {
+					  
+					   sh '''
+					   
+					. $WORKSPACE/IBI_WFCE/scripts/helmfile/export-defaults.sh 
+					./webfocusce run destroy -e dev --only-run webfocus
+					 
+					 '''    
+					  
+					      
+					  }
+                } 
+            }
+        }
+		
+		
+		
+		stage ('Destroy_OnlyInfra_Using_WFCE_Tool' ){
+		  
+            when {
+              allOf {
+                expression {
+                  return (params.Destroy_OnlyInfra_Using_WFCE_Tool)
+                }
+              }
+            }
+            steps{
+                script{
+                    dir("$WORKSPACE/IBI_WFCE/scripts")
+					  {
+					  
+					   sh '''
+					   
+					. $WORKSPACE/IBI_WFCE/scripts/helmfile/export-defaults.sh 
+					./webfocusce run destroy -e dev --only-run infra
+					 
+					 '''    
+					  
+					      
+					  }
+                } 
+            }
+        }
+		
+		
+		
+		
+		
+		
+		
+		stage ('WFCE_Destroy_UsingWFCE_Tool' ){
+		  
+            when {
+              allOf {
+                expression {
+                  return (params.Destroy_Using_WFCE_Tool)
+                }
+              }
+            }
+            steps{
+                script{
+                    dir("$WORKSPACE/IBI_WFCE/scripts")
+					  {
+					  
+					   sh '''
+					   
+					. $WORKSPACE/IBI_WFCE/scripts/helmfile/export-defaults.sh 
+					./webfocusce run destroy -e dev
+					 
+					 '''    
+					  
+					      
+					  }
+                } 
+            }
+        }
+		 
+		 
+		 
+		 
+		 
+		  stage ('WFCE_Infra_Deployment_UsingHelmFile' ){
+		  
+            when {
+              allOf {
+                expression {
+                  return (params.Deploy_Using_HelmFile)
+                }
+              }
+            }
+            steps{
+                script{
+                    dir("$WORKSPACE/IBI_WFCE/scripts/helmfile/infra")
+					  {
+					  
+					   sh '''
+					   
+					. $WORKSPACE/IBI_WFCE/scripts/helmfile/export-defaults.sh
+					
+					helmfile sync
+					 
+					 '''    
+					  
+					      
+					  }
+                } 
+            }
+        }
+        
+		
+		
+		
+		
+		stage ('WFCE_Deployment_Using_Helmfile' ){
+            when {
+              allOf {
+                expression {
+                  return (params.Deploy_Using_HelmFile)
+                }
+              }
+            }
+            steps{
+                script{
+                    dir("$WORKSPACE/IBI_WFCE/scripts/helmfile")
+					  {
+					  
+					   sh '''
+					   
+					. $WORKSPACE/IBI_WFCE/scripts/helmfile/export-defaults.sh 
+					
+					if $Acept_EUA && $WF_CUSTOMERID;
+					 then
+					 helmfile -e $WFCE_ENV --state-values-set global.ACCEPT_EUA=Y,global.WF_CUSTOMERID=Xfocus-9999,edaserver.ULIMIT_NPROC=200000,clm.ULIMIT_NPROC=200000 sync
+					                     
+					 else
+					helmfile -e $WFCE_ENV sync
+					fi
+					
+					 
+					 '''    
+					  
+					      
+					  }
+                } 
+            }
+        }
+		
+		
+		stage ('Destroy_WFCE_Using_HelmFile' ){
+            when {
+              allOf {
+                expression {
+                  return (params.Destroy_Using_HelmFile) 
+                }
+              }
+            }
+            steps{
+                script{
+                    dir("$WORKSPACE/IBI_WFCE/scripts/helmfile")
+					  {
+					  
+					   sh '''
+					   
+					. $WORKSPACE/IBI_WFCE/scripts/helmfile/export-defaults.sh 
+					  helmfile -e $WFCE_ENV destroy 
+					
+					 
+					 '''    
+					  
+					      
+					  }
+                } 
+            }
+        }
+		
+		stage ('Destroy_WFCE_Infra_Using_HelmFile' ){
+            when {
+              allOf {
+                expression {
+                  return (params.Destroy_Using_HelmFile)
+                }
+              }
+            }
+            steps{
+                script{
+                    dir("$WORKSPACE/IBI_WFCE/scripts/helmfile/infra")
+					  {
+					  
+					   sh '''
+					   
+					. $WORKSPACE/IBI_WFCE/scripts/helmfile/export-defaults.sh 
+					  helmfile destroy
+					
+					 
+					 '''    
+					  
+					      
+					  }
+                } 
+            }
+        }
+		
+		
+		
+		
+
+
+        stage('WFCE_post_deploy') 
+	   {
+            when {
+              allOf {
+                expression {
+                  return (params.Run_WFCE_Tool_Commands)
+                }
+              }
+            } 
+            steps 
+			{      			
+                      
+                       catchError(buildResult: 'SUCCESS', stageResult: 'FAILURE') { 
+					 
+					   dir("$WORKSPACE/IBI_WFCE/scripts")
+					  {
+					  
+					   sh '''
+					   
+					. $WORKSPACE/IBI_WFCE/scripts/helmfile/export-defaults.sh 
+					 ./webfocusce check post-deploy -e $WFCE_ENV > $WFCE_Output/wfce_check_post_deploy_actual
+					 
+					 '''    
+					  
+					      
+					  }
+					  }
+					 
+					
+					  
+                      
+                     
+              }       
+         }
+		 
+		 
+		 
+		 stage('WFCE_describe_after_deploy') 
+	   {
+             when {
+              allOf {
+                expression {
+                  return (params.Run_WFCE_Tool_Commands)
+                }
+              }
+            }
+            steps 
+			{      			
+                     sh '#!/bin/bash'                    
+                                         
+                     echo " ******************************** Navigating to /scripts directory ******************* "
+                     
+                     
+					 
+					 
+					 catchError(buildResult: 'SUCCESS', stageResult: 'FAILURE') { 
+					 
+					  dir("$WORKSPACE/IBI_WFCE/scripts")
+					  {
+					  
+					   sh '''
+					   
+					. $WORKSPACE/IBI_WFCE/scripts/helmfile/export-defaults.sh 
+										
+					./webfocusce describe --output json --outputfile wfce_describe_after_deploy_actual.json
+					 
+					 '''    
+					  
+					      
+					  }
+					  }
+			
+                     
+              }       
+         }
+		 		
+		 
+		 
+		 
+		 stage('WFCE_version') 
+	   {
+	       when {
+              allOf {
+                expression {
+                  return (params.Run_WFCE_Tool_Commands)
+                }
+              }
+            }
+            
+            steps 
+			{      			
+                     sh '#!/bin/bash'                    
+                                         
+                     echo " ******************************** Navigating to /scripts directory ******************* "
+                     
+                     
+					 
+					 
+					 catchError(buildResult: 'SUCCESS', stageResult: 'FAILURE') { 
+					 
+					 dir("$WORKSPACE/IBI_WFCE/scripts")
+					  {
+					  
+					   sh '''
+					   
+					
+					./webfocusce version > $WFCE_Output/wfce_version_actual
+					 
+					 '''    
+					  
+					      
+					  }
+					  }
+			
+                     
+              }       
+         }
+		 
+		 
+		 
+		 stage('WFCE_Upgrade') 
+	   {
+	       when {
+              allOf {
+                expression {
+                  return (params.Run_WFCE_Tool_Commands)
+                }
+              }
+            }
+            
+            steps 
+			{      			
+                     sh '#!/bin/bash'                    
+                                         
+                     echo " ******************************** Navigating to /scripts directory ******************* "
+                     
+                     
+					 
+					 
+					 catchError(buildResult: 'SUCCESS', stageResult: 'FAILURE') { 
+					 
+					 dir("$WORKSPACE/IBI_WFCE/scripts")
+					  {
+					  
+					   sh '''
+					   
+					
+					 . $WORKSPACE/IBI_WFCE/scripts/helmfile/export-defaults.sh
+					 ./webfocusce check upgrade -e dev > $WFCE_Output/wfce_upgrade_actual
+					 
+					 '''    
+					  
+					      
+					  }
+					  }
+			
+                     
+              }       
+         }
+		 
+		 
+		  stage('WFCE_Top_Pods') 
+	   {
+	       when {
+              allOf {
+                expression {
+                  return (params.Run_WFCE_Tool_Commands)
+                }
+              }
+            }
+            
+            steps 
+			{      			
+                     sh '#!/bin/bash'                    
+                                         
+                     echo " ******************************** Navigating to /scripts directory ******************* "
+                     
+                     
+					 
+					 
+					 catchError(buildResult: 'SUCCESS', stageResult: 'FAILURE') { 
+					 
+					 dir("$WORKSPACE/IBI_WFCE/scripts")
+					  {
+					  
+					   sh '''
+					   
+					
+					 ./webfocusce top pods
+					 
+					 '''    
+					  
+					      
+					  }
+					  }
+			
+                     
+              }       
+         }
+		 
+        
+		
+		
+		
+		
+		stage('Comparing_output') 
+	   {
+             when {
+              allOf {
+                expression {
+                  return (params.Run_WFCE_Tool_Commands)
+                }
+              }
+            }
+            steps 
+			{        
+			
+                     sh '#!/bin/bash'
+                    
+                                         
+                      echo " ******************************** Navigating to wfce_tool_output directory ******************* "
+                     
+                     dir("$WFCE_Output")
+                     {
+                    sh "pwd"
+                       
+                     
+					 
+					 catchError(buildResult: 'SUCCESS', stageResult: 'FAILURE') {
+					 echo " ********************************* comparing wfce_check_actual and wfce_check_expected  ********* "
+                     
+                  
+					 compareFiles("$WFCE_Output/wfce_check_actual", "$WFCE_Output/wfce_check_expected")
+					 
+					 
+					 echo "**********************verifying JIRA WFCE-371**********************"
+					 echo " ********************************* comparing wfce_help_actual and wfce_help_expected  ********* "
+                     
+                  
+					 compareFiles("$WFCE_Output/wfce_help_actual", "$WFCE_Output/wfce_help_expected")
+					 
+					 
+					 
+					 echo " ********************************* comparing wfce_check_build_actual and wfce_check_build_expected  ********* "
+                     
+                  
+					 compareFiles("$WFCE_Output/wfce_check_build_actual", "$WFCE_Output/wfce_check_build_expected")
+					 
+					 echo " ***************** comparing wfce_check_deploy_actual and wfce_check_deploy_expected  ********* "
+                     
+                  
+					 compareFiles("$WFCE_Output/wfce_check_deploy_actual", "$WFCE_Output/wfce_check_deploy_expected")
+					 
+					 
+					  echo " ************** comparing wfce_describe_actual and wfce_describe_expected before wfce deployment ********* "
+                     
+                  
+					 compareFiles("$WFCE_Output/wfce_describe_before_deploy_actual", "$WFCE_Output/wfce_describe_before_deploy_expected")
+					 
+					 
+					 
+					 echo " ********************************* comparing wfce_post_deploy_actual and wfce_post_deploy_expected  ********* "
+                     
+                  
+					 compareFiles("$WFCE_Output/wfce_check_post_deploy_actual", "$WFCE_Output/wfce_check_post_deploy_expected")
+					 
+					 
+					  echo " ************** comparing wfce_describe_actual and wfce_describe_expected After wfce deployment ********* "
+                     
+                  
+					 compareFiles("$WORKSPACE/IBI_WFCE/scripts/wfce_describe_after_deploy_actual.json", "$WFCE_Output/wfce_describe_after_deploy_expected.json")
+					 
+					 echo " ********************************* comparing wfce_version_expected and wfce_version_actual ********* "
+                     
+                  
+					 compareFiles("$WFCE_Output/wfce_version_actual", "$WFCE_Output/wfce_version_expected")
+					 
+					 
+					  echo " ********************************* comparing wfce_upgrade_expected and wfce_upgrade_actual ********* "
+                     
+                  
+					 compareFiles("$WFCE_Output/wfce_upgrade_actual", "$WFCE_Output/wfce_upgrade_expected")
+					 
+					 
+					 }
+					 
+					 }
+                       
+                    
+                     
+                     
+                     }
+            }
+			
+			
+			
+			
+		stage ('Download_Untar_DSML_Installer'){
+	   
+	     when {
+              allOf {
+                expression {
+                  return (params.Deploy_DSML)
+                }
+              }
+            }
+
+            steps {		
+			    
+                 script {
+                    sh '''
+					 echo $WORKSPACE			 
+					 
+					 if [ $DSML_Version = "1.0.0" ];
+                        then
+						echo "********************************* Downloading and extracting DSML_1.0.0.tar ****************************** "
+                        wget -q http://reldist.tibco.com/package/dsmlce/1.0.0/V12.3-GA/TIB_dsmlce_1.0.0_linux_x86_64.tar
+						tar -xf TIB_dsmlce_1.0.0_linux_x86_64.tar
+						mv TIB_dsmlce_1.0.0_linux_x86_64 IBI_dsml
+                  
+					 else if [ $DSML_Version = "1.0.1" ];
+					 
+                      then 
+                       echo "********************************* Linux installer not available ****************************** "					  
+					  
+					  
+					  else if [ $DSML_Version = "1.0.2" ];
+                     
+					  then
+                       echo "********************************* Downloading and extracting DSML_1.0.2.tar ****************************** "					  
+					  wget -q http://reldist.tibco.com/package/dsmlce/1.0.2/V10-GA/TIB_dsmlce_1.0.2_linux_x86_64.tar
+					  tar -xf TIB_dsmlce_1.0.2_linux_x86_64.tar
+					  mv TIB_dsmlce_1.0.2_linux_x86_64 IBI_dsml
+					  
+					  else if [ $DSML_Version = "1.0.4" ];
+                     
+					  then
+                       echo "********************************* Downloading and extracting DSML_1.0.4.tar ****************************** "					  
+					  wget -q http://reldist.tibco.com/package/dsmlce/1.0.4/V10-GA/IBI_dsmlce_1.0.4_linux_x86_64.tar
+					  tar -xf IBI_dsmlce_1.0.4_linux_x86_64.tar
+					  mv IBI_dsmlce_1.0.4_linux_x86_64 IBI_dsml
+					  
+					  
+					   else if [ $DSML_Version = "1.0.5" ];
+                     
+					  then
+                       echo "********************************* Downloading and extracting DSML_1.0.5.tar ****************************** "					  
+					  wget -q http://reldist.tibco.com/package/dsmlce/$DSML_Version/$DSML_Build/IBI_dsmlce_1.0.5_linux_x86_64.tar
+					  tar -xf IBI_dsmlce_1.0.5_linux_x86_64.tar
+					  mv IBI_dsmlce_1.0.5_linux_x86_64 IBI_dsml
+					  			  
+					  
+					  
+					  else 
+					     echo "********************************* Downloading and extracting DSML_1.0.3.tar ****************************** "
+						 wget -q http://reldist.tibco.com/package/dsmlce/1.0.3/V5.1-GA/TIB_dsmlce_1.0.3_linux_x86_64.tar
+						 tar -xf TIB_dsmlce_1.0.3_linux_x86_64.tar
+						 mv TIB_dsmlce_1.0.3_linux_x86_64 IBI_dsml
+					 
+                     fi
+                     fi
+                     fi
+					 fi
+					 fi
+                      					 
+                    '''
+          }
+            }
+        }
+		
+		
+		stage ('Build_DSML_Images' ){
+            when {
+              allOf {
+                expression {
+                   return (params.Deploy_DSML)
+                }
+              }
+            }
+            steps{
+                script{
+                    sh '''
+                    cd $WORKSPACE/IBI_dsml/scripts
+                    ./build-images.sh
+                    '''
+                } 
+            }
+        }
+		
+		
+		stage ('Deploy_DSML' ){
+            when {
+              allOf {
+                expression {
+                   return (params.Deploy_DSML)
+                }
+              }
+            }
+            steps{
+                script{
+                    sh '''
+                    cd $WORKSPACE/IBI_dsml/scripts
+                    helm install dsml dsml-chart -n  webfocus --create-namespace
+                    '''
+                } 
+            }
+        }
+		
+		
+		stage ('Verify_DSML_Services' ){
+            when {
+              allOf {
+                expression {
+                   return (params.Check_DSML_Services)
+                }
+              }
+            }
+            steps{
+                script{
+                    sh '''
+                    sleep 15
+                    curl http://{$HostName_DSML}:31088/metadata/v1/system
+                    curl http://{$HostName_DSML}:31088/machinelearning/v1/system
+                    curl http://{$HostName_DSML}:31088/autoanalytics/v1/system
+                    curl http://{$HostName_DSML}:31088/nlq/v1/system
+                    '''
+                } 
+            }
+        }
+		
+		
+		stage ('Uninstall_DSML' ){
+            when {
+              allOf {
+                expression {
+                   return (params.Uninstall_DSML)
+                }
+              }
+            }
+            steps{
+                script{
+                    sh '''
+                    helm -n webfocus delete dsml
+                    '''
+                } 
+            }
+        }
+		
+		
+		
+		
+		stage ('DownloadTar_BuildImages_Using_DockerCompose' ){
+            when {
+              allOf {
+                expression {
+                   return (params.DownloadTar_BuildImages_Using_DockerCompose)
+                }
+              }
+            }
+            steps{
+                dir("$WORKSPACE/IBI_WFCE/"){
+                    sh '''
+                    wget $Docker_Compose_Tar
+					tar -xvf wfce-docker-compose.tar
+					
+					cd "$WORKSPACE/IBI_WFCE/docker-compose"
+					docker compose --profile server --profile client build
+					
+                    '''
+                } 
+            }
+        }
+		
+		
+		
+		
+		
+		stage ('Deploy_Using_DockerCompose' ){
+            when {
+              allOf {
+                expression {
+                   return (params.Deploy_Using_DockerCompose)
+                }
+              }
+            }
+            steps{
+                dir("$WORKSPACE/IBI_WFCE/"){
+                    sh '''
+                    					
+					cd "$WORKSPACE/IBI_WFCE/docker-compose"
+					docker compose --profile server --profile client up -d
+                    '''
+                } 
+            }
+        }
+		
+		
+		stage ('Destroy_Using_DockerCompose' ){
+            when {
+              allOf {
+                expression {
+                   return (params.Destroy_Using_DockerCompose)
+                }
+              }
+            }
+            steps{
+                dir("$WORKSPACE/IBI_WFCE/"){
+                    sh '''
+                    					
+					cd "$WORKSPACE/IBI_WFCE/docker-compose"
+					docker compose --profile server --profile client down
+                    '''
+                } 
+            }
+        }
+		
+		
+		stage ('SmokeTest_Using_DockerCompose' ){
+            when {
+              allOf {
+                expression {
+                   return (params.SmokeTest_Using_DockerCompose)
+                }
+              }
+            }
+            steps{
+                dir("$WORKSPACE/IBI_WFCE/"){
+                    sh '''
+                    					
+					cd "$WORKSPACE/IBI_WFCE/docker-compose"
+					docker compose --profile smoketest up
+                    '''
+                } 
+            }
+        }
+		
+		
+		stage ('Clean_Workspace'){
+		
+		 when {
+              allOf {
+                expression {
+                  return (params.DeleteImagesAndCleanWorkspace)
+                }
+              }
+            }
+            steps{
+                
+				script{
+				sh 'docker system prune -f -a'
+			//	cleanWs()
+			//sh 'rm -rf $WORKSPACE/*'
+				// Removing images from K8s.io which are saved using ctr
+				
+				//	withEnv(["SUDO_PASSWORD=${SUDO_PASSWORD}"]) {
+				//	echo "${SUDO_PASSWORD}" | sudo -S sh -c 'images=$(sudo ctr -n k8s.io images ls -q)'
+				//	sh '''
+				//	for image in $images; do
+					
+				//	echo "${SUDO_PASSWORD}" | sudo -S sh -c 'sudo ctr -n k8s.io images rm $image'
+				//	done
+				//	'''
+				
+			
+                sh '''
+			
+					SUDO_PASSWORD="${SUDO_PASSWORD}"
+
+			
+					images=$(echo "$SUDO_PASSWORD" | sudo -S ctr -n k8s.io images ls -q)
+
+					for image in $images; do
+					echo "$SUDO_PASSWORD" | sudo -S ctr -n k8s.io images rm $image
+					done
+                    '''
+				
+					
+				}	
+            }
+        }
+		 
+		
+		
+	}
+		
+		
+post
+{
+  always
+    {
+           node('RHEL')
+           {
+		    
+           dir("$WFCE_Output")
+           {
+             
+			 //sh "find -type f -name '*actual*' -delete"
+			 echo " Right now we are not deleting any files.... "
+           }
+           
+		   }
+    }
+}		
+		
+		
+		
+		
+ }
+ 
+ def compareFiles(String ActualData, String ExpectedData) {
+                     				
+                    def build_ok = true
+					echo "Actual output is: ${ActualData}"
+					echo "Expected output is${ExpectedData}"
+					
+					try{
+					sh "diff -w -B $ActualData $ExpectedData" }
+					
+					catch (Exception e){
+					build_ok = false
+					echo "********************************************************************"
+					echo 'Exception occurred: ' + e.toString()
+					echo "********************************************************************"
+					currentBuild.result = "FAILURE"
+					}
+                    
+
+                    }
+		
+		
+         
+              
+    
+        	
+	
+		
+	
+			     
+
+  

@@ -1,0 +1,61 @@
+pipeline {
+    agent { label 'RHEL' }
+
+    environment {
+        MEND_URL         = 'https://saas.whitesourcesoftware.com'
+        MEND_EMAIL       = 'ibi_wfce_user@cloud.com'
+        DQ_VERSION       = '2.0'
+        MEND_ORG         = 'ibi-Images-Dev'
+        MEND_APPLICATION = 'Data_Quality'
+    }
+
+    stages {
+        stage('Scan Docker Images with Mend') {
+            steps {
+                withCredentials([string(credentialsId: 'MEND_USER_KEY', variable: 'MEND_USER_KEY')]) {
+                    script {
+                        def imageList = [
+                            "dq-idi-wso2",
+                            "dq-dq-dedupe",
+                            "dq-dq-custom-environments",
+                            "dq-dq-address-server",
+                            "dq-dq-grafana",
+                            "dq-dq-address-server-base",
+                            "dq-dq-valet-services",
+                            "dq-dq-butler",
+                            "dq-dq-mlproject-services",
+                            "dq-dq-ksource",
+                            "dq-idi-data-hub",
+                            "dq-idi-user-management",
+                            "dq-dq-log-viewer",
+                            "dq-dq-migrate-services",
+                            "dq-idi-monitor",
+                            "dq-dq-profiler",
+                            "dq-idi-postgres"
+                        ]
+
+                        imageList.each { imageName ->
+                            def scope = "${MEND_ORG}//${MEND_APPLICATION}//${imageName}-${DQ_VERSION}"
+                            def logFile = "${imageName}-scan-${DQ_VERSION}.log"
+                            echo "Scanning image: ${imageName}:latest"
+                            sh """
+                                export MEND_USER_KEY=${MEND_USER_KEY}
+                                mend image ${imageName}:latest \\
+                                    --scope "${scope}" \\
+                                    --show vuln,secret,license,policy \\
+                                    --non-interactive > ${logFile}
+                            """
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    post {
+        always {
+            archiveArtifacts artifacts: '*-scan-*.log', fingerprint: true
+            echo "All Mend scan logs archived."
+        }
+    }
+}

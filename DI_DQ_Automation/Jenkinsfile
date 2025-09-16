@@ -1,0 +1,354 @@
+pipeline {
+    agent { label 'master' }
+
+    parameters {
+        // Main flow parameters
+        booleanParam(name: 'RUN_DOWNLOAD_INSTALLER', defaultValue: false, description: 'Download Installer')
+        booleanParam(name: 'RUN_UNZIP_INSTALLER', defaultValue: false, description: 'Unzip Installer')
+        booleanParam(name: 'RUN_DELETE_ZIP', defaultValue: false, description: 'Delete Zip File')
+		
+		booleanParam(name: 'UPDATE_ENV_VALUES', defaultValue: false, description: 'Update Env values for docker-compose deploy ')
+		booleanParam(name: 'DEPLOY_USING_DOCKER_COMPOSE', defaultValue: false, description: 'Deployment using Docker-Compose')
+		booleanParam(name: 'UNDEPLOY_USING_DOCKER_COMPOSE', defaultValue: false, description: 'Undeploy using Docker-Compose')
+		booleanParam(name: 'CLEAR_IMAGES_VOLOUMES_USEDBY_DOCKER_COMPOSE', defaultValue: false, description: 'Delete images and volumes')
+		
+        booleanParam(name: 'RUN_BUILD_DOCKER', defaultValue: false, description: 'Build Docker Images')
+        booleanParam(name: 'RUN_DOCKER_PUSH', defaultValue: false, description: 'Docker Login and Push')
+        booleanParam(name: 'RUN_CREATE_NAMESPACE', defaultValue: false, description: 'Create Kubernetes Namespace')
+        booleanParam(name: 'RUN_DEPLOY_INGRESS', defaultValue: false, description: 'Deploy NGINX Ingress Controller')
+        booleanParam(name: 'RUN_GET_NODEPORT', defaultValue: false, description: 'Get Ingress Controller HTTPS NodePort')
+        booleanParam(name: 'RUN_CREATE_TLS', defaultValue: false, description: 'Create TLS Secret')
+        booleanParam(name: 'RUN_UPDATE_HELM_VALUES', defaultValue: false, description: 'Update Helm Values')
+        booleanParam(name: 'RUN_UPDATE_CLASSIFIER', defaultValue: false, description: 'Update DSML Classifier Deployment')
+        booleanParam(name: 'RUN_DEPLOY_HELM', defaultValue: false, description: 'Deploy Helm Chart')
+
+        // Cleanup/Uninstall parameters
+        booleanParam(name: 'RUN_UNINSTALL_IDQ', defaultValue: false, description: 'Uninstall IDQ Helm release')
+        booleanParam(name: 'RUN_DELETE_INGRESS', defaultValue: false, description: 'Undeploy NGINX Ingress Controller')
+        booleanParam(name: 'RUN_CLEAR_DOCKER_IMAGES', defaultValue: false, description: 'Clear all Docker Images')
+        booleanParam(name: 'RUN_DELETE_NAMESPACE', defaultValue: false, description: 'Delete Kubernetes Namespace')
+        booleanParam(name: 'RUN_DELETE_INSTALL_DIR', defaultValue: false, description: 'Delete IDQ Install Directory')
+    }
+
+    environment {
+        DOCKER_USERNAME = 'didq'
+        DOCKER_PASSWORD = credentials('dockerhub-credentials')
+        NAMESPACE = 'idi-ns'
+        IDQ_INSTALL_DIR = 'C:\\idq'
+        KUBECONFIG_PATH = 'C:\\Users\\Shriyash.Khisti\\.kube\\config'
+    }
+
+    stages {
+
+        stage('Download Installer') {
+            when { expression { params.RUN_DOWNLOAD_INSTALLER } }
+            steps {
+                script {
+                    def url = 'http://na1devmnibld01.dev.tibco.com:8080/job/tdq-pipeline/job/master/lastSuccessfulBuild/api/json'
+                    def jsonResponse = httpRequest url: url
+                    def json = readJSON text: jsonResponse.content
+                    def artifactPath = json.artifacts.find {
+                        it.relativePath.contains('tdq-docker-install') && it.relativePath.endsWith('.zip')
+                    }?.relativePath
+
+                    if (!artifactPath) {
+                        error "Failed to find installer ZIP file in artifacts list."
+                    }
+
+                    def baseUrl = 'http://na1devmnibld01.dev.tibco.com:8080/job/tdq-pipeline/job/master/lastSuccessfulBuild/artifact/'
+                    def downloadUrl = "${baseUrl}${artifactPath}"
+                    def artifactName = artifactPath.split('/').last()
+
+                    echo "Downloading ${artifactName} from ${downloadUrl}"
+                    bat """powershell -Command "Start-BitsTransfer -Source '${downloadUrl}' -Destination '${artifactName}'" """
+                    env.INSTALLER_ZIP = artifactName
+                }
+            }
+        }
+
+        stage('Unzip Installer') {
+            when { expression { params.RUN_UNZIP_INSTALLER } }
+            steps {
+                bat """powershell -Command "Expand-Archive -Path '${env.INSTALLER_ZIP}' -DestinationPath '${env.IDQ_INSTALL_DIR}' -Force" """
+            }
+        }
+
+        stage('Delete Zip File') {
+            when { expression { params.RUN_DELETE_ZIP } }
+            steps {
+                bat "del /f /q ${env.INSTALLER_ZIP}"
+            }
+        }
+		
+		stage('Update License value in env before Dockercompose deployment') {
+    when { expression { params.UPDATE_ENV_VALUES } }
+    steps {
+        script {
+            def envFile = "${env.IDQ_INSTALL_DIR}\\install\\idq\\.env"
+            def updatedContent = readFile(envFile)
+                .replaceAll(/(?m)^IDI_LICENSE=.*/, 'IDI_LICENSE=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJleHAiOjMzMjY2NzM1OTksInN1YiI6ImFiYyIsImlhdCI6MTcxNzUxMTYyOH0.8ihDcxmNXHhTTOxRTVYt6rb4qvm3WykkSONMH_s1eVc')
+
+            writeFile file: envFile, text: updatedContent
+        }
+    }
+}
+
+		
+		stage('Deploy using DockerCompose') {
+            when { expression { params.DEPLOY_USING_DOCKER_COMPOSE } }
+            steps {
+                bat """
+                cd /d ${env.IDQ_INSTALL_DIR}\\install
+                docker-compose -f idq/docker-compose.yaml build --no-cache
+                docker-compose -f idq/docker-compose.yaml up -d
+
+                """
+            }
+        }
+		
+		
+		stage('Undeploy or Uninstall using DockerCompose') {
+            when { expression { params.UNDEPLOY_USING_DOCKER_COMPOSE } }
+            steps {
+                bat """
+                cd /d ${env.IDQ_INSTALL_DIR}\\install
+                docker-compose -f idq/docker-compose.yaml down
+                """
+            }
+        }
+		
+		
+		stage('Clear Images and voloumes used by DockerCompose') {
+            when { expression { params.CLEAR_IMAGES_VOLOUMES_USEDBY_DOCKER_COMPOSE } }
+            steps {
+                bat """
+                docker system prune -a -f --volumes
+                """
+            }
+        }
+		
+
+        stage('Build Docker Images for K8s') {
+            when { expression { params.RUN_BUILD_DOCKER } }
+            steps {
+                bat """
+                cd /d ${env.IDQ_INSTALL_DIR}\\install\\idq
+                docker-compose -f docker-compose-kubernetes.yaml build
+                """
+            }
+        }
+
+        stage('Docker Login and Push') {
+            when { expression { params.RUN_DOCKER_PUSH } }
+            steps {
+                withCredentials([usernamePassword(credentialsId: 'dockerhub-credentials', usernameVariable: 'DOCKER_USERNAME', passwordVariable: 'DOCKER_PASSWORD')]) {
+                    bat "docker login -u %DOCKER_USERNAME% -p %DOCKER_PASSWORD%"
+
+                    script {
+                        def imageList = [
+                            'dq-dq-dedupe', 'dq-dq-custom-environments', 'dq-dq-migrate-services', 'dq-dq-address-server',
+                            'dq-dq-log-viewer', 'dq-dq-grafana', 'dq-dq-mlproject-services', 'dq-idi-wso2',
+                            'dq-idi-postgres', 'dq-dq-profiler', 'dq-dq-butler', 'dq-dq-valet-services',
+                            'dq-idi-user-management', 'dq-dq-ksource', 'dq-idi-monitor', 'dq-idi-data-hub'
+                        ]
+                        imageList.each {
+                            bat "docker tag ${it} ${DOCKER_USERNAME}/${it}:latest"
+                            bat "docker push ${DOCKER_USERNAME}/${it}:latest"
+                        }
+                    }
+                }
+            }
+        }
+
+        stage('Create Kubernetes Namespace') {
+            when { expression { params.RUN_CREATE_NAMESPACE } }
+            steps {
+                bat "kubectl create namespace ${NAMESPACE} --kubeconfig=${KUBECONFIG_PATH} || true"
+            }
+        }
+
+        stage('Deploy NGINX Ingress Controller') {
+    when { expression { params.RUN_DEPLOY_INGRESS } }
+    steps {
+        script {
+            bat "kubectl apply -f https://raw.githubusercontent.com/kubernetes/ingress-nginx/controller-v1.3.1/deploy/static/provider/baremetal/deploy.yaml --kubeconfig=${KUBECONFIG_PATH}"
+
+            echo "Waiting for ingress controller pod to be ready..."
+
+            bat """
+            FOR /L %%i IN (1,1,30) DO (
+                echo Checking ingress-nginx-controller pod status...
+                kubectl get pods -n ingress-nginx --kubeconfig=${KUBECONFIG_PATH} | findstr ingress-nginx-controller
+                IF NOT ERRORLEVEL 1 (
+                    kubectl wait --namespace ingress-nginx --for=condition=Ready pod -l app.kubernetes.io/component=controller --timeout=120s --kubeconfig=${KUBECONFIG_PATH}
+                    IF %ERRORLEVEL% EQU 0 (
+                        echo Pod is ready.
+                        GOTO END
+                    )
+                )
+                TIMEOUT /T 5 >nul
+            )
+            :END
+            """
+
+            echo "Waiting for admission webhook endpoint to be created..."
+
+            bat """
+            FOR /L %%i IN (1,1,30) DO (
+                kubectl get endpoints ingress-nginx-controller-admission -n ingress-nginx --kubeconfig=${KUBECONFIG_PATH} | findstr [0-9]
+                IF %ERRORLEVEL% EQU 0 (
+                    echo Admission endpoint is ready.
+                    GOTO END2
+                )
+                TIMEOUT /T 5 >nul
+            )
+            :END2
+            """
+        }
+    }
+}
+
+
+        stage('Get Ingress Controller HTTPS NodePort') {
+            when { expression { params.RUN_GET_NODEPORT } }
+            steps {
+                script {
+                    def rawOutput = bat(
+                        script: """
+                        kubectl -n ingress-nginx get svc ingress-nginx-controller ^
+                        --kubeconfig="${KUBECONFIG_PATH}" ^
+                        -o=jsonpath="{.spec.ports[?(@.name=='https')].nodePort}"
+                        """,
+                        returnStdout: true
+                    )
+
+                    echo "Raw output from kubectl: >>>${rawOutput}<<<"
+                    def nodePort = rawOutput.trim().replaceAll("[^0-9]", "")
+                    env.INGRESS_HTTPS_NODEPORT = nodePort
+
+                    echo "Ingress Controller HTTPS NodePort: ${env.INGRESS_HTTPS_NODEPORT}"
+                }
+            }
+        }
+
+        stage('Create TLS Secret') {
+            when { expression { params.RUN_CREATE_TLS } }
+            steps {
+                bat """
+                openssl req -x509 -nodes -days 365 -newkey rsa:2048 -keyout dq.key -out dq.cert -subj "/CN=10.10.11.12/O=customer.org/subjectAltName=DNS.1=*.10.10.11.12"
+                kubectl create secret tls idi-tls-secret --key dq.key --cert dq.cert -n ${NAMESPACE} --kubeconfig=${KUBECONFIG_PATH}
+                del /f /q dq.key dq.cert
+                """
+            }
+        }
+
+        stage('Update Helm Values') {
+            when { expression { params.RUN_UPDATE_HELM_VALUES } }
+            steps {
+                script {
+                    def valuesFile = "${env.IDQ_INSTALL_DIR}\\install\\idq\\dq-k8s\\helm\\dq\\values.yaml"
+                    def cleanNodePort = env.INGRESS_HTTPS_NODEPORT.find(/\d+/)
+
+                    def updatedContent = readFile(valuesFile)
+                        .replaceAll('dq_cluster_domain: .*', 'dq_cluster_domain: localhost')
+                        .replaceAll('dq_ingress_controller_https_nodeport: .*', "dq_ingress_controller_https_nodeport: ${cleanNodePort}")
+                        .replaceAll('registry: .*?/', "registry:")
+						.replaceAll('pullPolicy: .*', 'pullPolicy: IfNotPresent')
+                        .replaceAll('storage_class_name: .*', 'storage_class_name: hostpath')
+                        .replaceAll('access_mode: .*', 'access_mode: ReadWriteOnce')
+                        .replaceAll('enabled: true', 'enabled: false')
+                        .replaceAll('idiLicense: ".*?"', 'idiLicense: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJleHAiOjMzMjY2NzM1OTksInN1YiI6ImFiYyIsImlhdCI6MTcxNzUxMTYyOH0.8ihDcxmNXHhTTOxRTVYt6rb4qvm3WykkSONMH_s1eVc"')
+                        .replaceAll('minReplicas: .*', 'minReplicas: 1')
+
+                    writeFile file: valuesFile, text: updatedContent
+                }
+            }
+        }
+
+        stage('Update DSML Classifier Deployment') {
+            when { expression { params.RUN_UPDATE_CLASSIFIER } }
+            steps {
+                script {
+                    def deploymentFile = "${env.IDQ_INSTALL_DIR}\\install\\idq\\dq-k8s\\helm\\dq\\templates\\deployment-dq-dsml-classifier.yaml"
+                    def updatedContent = readFile(deploymentFile)
+                        .replaceAll('image: \\{\\{ \\.Values\\.image\\.registry \\}\\}ibi2020/webfocus:metadata-9\\.2-1\\.0\\.3',
+                                    'image: {{ .Values.image.registry }}ibi2020-webfocus:metadata-9.2-1.0.3')
+                    writeFile file: deploymentFile, text: updatedContent
+                }
+            }
+        }
+
+        stage('Deploy Helm Chart') {
+            when { expression { params.RUN_DEPLOY_HELM } }
+            steps {
+                script {
+                    def helmChartPath = "${env.IDQ_INSTALL_DIR}\\install\\idq\\dq-k8s\\helm"
+                    bat "helm upgrade --install --create-namespace -n ${NAMESPACE} idq \"${helmChartPath}\\dq\" --kubeconfig=${KUBECONFIG_PATH}"
+                }
+            }
+        }
+
+        // Cleanup/Uninstall stages
+        stage('Uninstall IDQ') {
+    when { expression { params.RUN_UNINSTALL_IDQ } }
+    steps {
+        script {
+            catchError(buildResult: 'SUCCESS', stageResult: 'FAILURE') {
+                bat "helm uninstall idq -n ${NAMESPACE} --kubeconfig=${KUBECONFIG_PATH}"
+            }
+        }
+    }
+}
+
+stage('Undeploy Ingress Controller') {
+    when { expression { params.RUN_DELETE_INGRESS } }
+    steps {
+        script {
+            catchError(buildResult: 'SUCCESS', stageResult: 'FAILURE') {
+                bat "kubectl delete -f https://raw.githubusercontent.com/kubernetes/ingress-nginx/controller-v1.3.1/deploy/static/provider/baremetal/deploy.yaml --kubeconfig=${KUBECONFIG_PATH}"
+            }
+        }
+    }
+}
+
+stage('Clear Docker Images') {
+    when { expression { params.RUN_CLEAR_DOCKER_IMAGES } }
+    steps {
+        script {
+            catchError(buildResult: 'SUCCESS', stageResult: 'FAILURE') {
+                bat "docker system prune -f -a"
+            }
+        }
+    }
+}
+
+stage('Delete Namespace') {
+    when { expression { params.RUN_DELETE_NAMESPACE } }
+    steps {
+        script {
+            catchError(buildResult: 'SUCCESS', stageResult: 'FAILURE') {
+                bat "kubectl delete ns ${NAMESPACE} --kubeconfig=${KUBECONFIG_PATH} || true"
+            }
+        }
+    }
+}
+
+stage('Delete Install Directory') {
+    when { expression { params.RUN_DELETE_INSTALL_DIR } }
+    steps {
+        script {
+            catchError(buildResult: 'SUCCESS', stageResult: 'FAILURE') {
+                // Use cmd to take ownership and delete everything
+                bat """
+                takeown /f "${env.IDQ_INSTALL_DIR}" /r /d y > nul
+                icacls "${env.IDQ_INSTALL_DIR}" /grant administrators:F /t > nul
+                rmdir /s /q "${env.IDQ_INSTALL_DIR}"
+                """
+            }
+        }
+    }
+}
+
+
+    }
+}
